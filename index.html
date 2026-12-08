@@ -8,6 +8,43 @@
   <script type="module" src="https://js.arcgis.com/5.2/"></script>
 
   <style>
+    .about-panel,
+#basemap-gallery {
+  width: 320px;
+  max-width: calc(100vw - 64px);
+  max-height: 65vh;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.about-panel {
+  padding: 18px;
+  background: white;
+  color: #172b3a;
+  font: 14px/1.6 Arial, sans-serif;
+}
+
+.about-panel h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+
+.about-panel h3 {
+  margin: 16px 0 8px;
+  font-size: 15px;
+}
+
+.about-panel ol {
+  padding-left: 20px;
+}
+
+.about-panel li {
+  margin-bottom: 8px;
+}
+
+.about-panel a {
+  color: #005e95;
+}
     html, body, arcgis-map {
       width: 100%;
       height: 100%;
@@ -33,6 +70,99 @@
   <arcgis-map item-id="c8a4410fd93045c89e04293cff62e235">
     <div slot="top-left" class="year-label">1990 glacier outlines</div>
     <div slot="top-right" class="year-label">2020 glacier outlines</div>
+    <!-- Return to the starting map extent. -->
+<arcgis-home
+  slot="top-left"
+  label="Return to starting view"
+></arcgis-home>
+
+<!-- Choose a background map. -->
+<arcgis-expand
+  slot="top-left"
+  group="map-tools"
+  expand-icon="basemap"
+  expand-tooltip="Change basemap"
+  collapse-tooltip="Close basemaps"
+  label="Basemaps"
+>
+  <arcgis-basemap-gallery
+    id="basemap-gallery"
+    label="Choose a basemap"
+  ></arcgis-basemap-gallery>
+</arcgis-expand>
+
+<!-- App information and instructions. -->
+<arcgis-expand
+  slot="top-left"
+  group="map-tools"
+  expand-icon="information"
+  expand-tooltip="About / How to use"
+  collapse-tooltip="Close app information"
+  label="About / How to use"
+>
+  <section class="about-panel">
+    <h2>Glaciers Through Time</h2>
+    <p><strong>Afghanistan · 1990–2020</strong></p>
+
+    <p>
+      Explore Afghanistan's mapped glacier boundaries
+      and find Landsat imagery for further investigation.
+    </p>
+
+    <h3>How to use</h3>
+    <ol>
+      <li>
+        <strong>Compare:</strong> Drag the divider.
+        The left side shows 1990 outlines;
+        the right side shows 2020 outlines.
+      </li>
+      <li>
+        <strong>Explore:</strong> Hover over a glacier
+        to see its year, ID, and area.
+      </li>
+      <li>
+        <strong>Find imagery:</strong> Click a glacier
+        to search for August–September Landsat images
+        from its outline year, with less than 10%
+        scene cloud cover.
+      </li>
+      <li>
+        <strong>Open results:</strong> If a new tab does
+        not open, use the EarthExplorer link on the map.
+      </li>
+      <li>
+        <strong>Change background:</strong> Open Basemaps
+        and select a background.
+      </li>
+      <li>
+        <strong>Return:</strong> Use Home to return
+        to the starting view.
+      </li>
+    </ol>
+
+    <h3>Understanding the map</h3>
+    <p>
+      The comparison years describe the glacier outlines.
+      Background imagery does not necessarily represent
+      1990 or 2020.
+    </p>
+    <p>
+      Cloud cover describes the entire Landsat scene.
+      Check the imagery to confirm that the glacier
+      itself is clear.
+    </p>
+
+    <h3>Credits</h3>
+    <p>Developed by Amanullah Anwari.</strong>.</p>
+    <p>
+      <a
+        href="https://www.arcgis.com/home/item.html?id=c8a4410fd93045c89e04293cff62e235"
+        target="_blank"
+        rel="noopener noreferrer"
+      >View the source web map</a>
+    </p>
+  </section>
+</arcgis-expand>
 
     <arcgis-zoom slot="bottom-right"></arcgis-zoom>
     <arcgis-swipe position="50"></arcgis-swipe>
@@ -360,6 +490,25 @@ mapElement.addEventListener("arcgisViewClick", async event => {
   } finally {
     searchingImages = false;
   }
+});
+// Configure the three basemap choices.
+await customElements.whenDefined("arcgis-basemap-gallery");
+
+const [Basemap, LocalBasemapsSource] = await $arcgis.import([
+  "@arcgis/core/Basemap.js",
+  "@arcgis/core/basemapGallery/LocalBasemapsSource.js"
+]);
+
+const basemapGallery = document.getElementById("basemap-gallery");
+await basemapGallery.componentOnReady();
+
+// Keep the original Topographic basemap as the first option.
+basemapGallery.source = new LocalBasemapsSource({
+  basemaps: [
+    mapElement.map.basemap,
+    Basemap.fromId("satellite"),
+    Basemap.fromId("gray-vector")
+  ]
 });
   </script>
 </body>
