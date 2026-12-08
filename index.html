@@ -188,17 +188,92 @@ mapElement.addEventListener("arcgisViewDrag", clearHover);
 swipe.addEventListener("arcgisSwipeInput", clearHover);
 const eeLink = document.getElementById("ee-link");
 
-// Use our EarthExplorer action when a glacier is clicked.
 glaciers1990.popupEnabled = false;
 glaciers2020.popupEnabled = false;
 
+let searchingImages = false;
+
+// Find Landsat scenes covering the glacier's coordinates.
+async function findLandsatScenes(longitude, latitude, year) {
+  const platforms = year === 1990
+    ? ["landsat-4", "landsat-5"]
+    : ["landsat-8"];
+
+  const params = new URLSearchParams({
+    collections: "landsat-c2-l2",
+
+    // GeoJSON uses longitude first.
+    intersects: JSON.stringify({
+      type: "Point",
+      coordinates: [longitude, latitude]
+    }),
+
+    datetime:
+      `${year}-08-01T00:00:00Z/${year}-09-30T23:59:59Z`,
+
+    query: JSON.stringify({
+      "eo:cloud_cover": { gte: 0, lt: 10 },
+      platform: { in: platforms }
+    }),
+
+    limit: "100"
+  });
+
+  let nextUrl =
+    "https://planetarycomputer.microsoft.com/api/stac/v1/search?"
+    + params.toString();
+
+  const sceneIds = new Set();
+
+  // Follow additional result pages when needed.
+  while (nextUrl) {
+    const response = await fetch(nextUrl, {
+      signal: AbortSignal.timeout(30000)
+    });
+
+    if (!response.ok) {
+      throw new Error(`Landsat search failed: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    for (const scene of data.features ?? []) {
+      const p = scene.properties;
+      const date = new Date(p.datetime);
+      const cloud = p["eo:cloud_cover"];
+
+      // Double-check the returned dates, sensor and cloud cover.
+      const matches =
+        date.getUTCFullYear() === year &&
+        [7, 8].includes(date.getUTCMonth()) && // August, September
+        Number.isFinite(cloud) &&
+        cloud >= 0 &&
+        cloud < 10 &&
+        platforms.includes(p.platform);
+
+      if (matches && p["landsat:scene_id"]) {
+        sceneIds.add(p["landsat:scene_id"]);
+      }
+    }
+
+    nextUrl = data.links?.find(link => link.rel === "next")?.href;
+  }
+
+  return [...sceneIds];
+}
+
 mapElement.addEventListener("arcgisViewClick", async event => {
-  const dividerX = mapElement.clientWidth * swipe.position / 100;
-  const is1990 = event.detail.x < dividerX;
-  const layer = is1990 ? glaciers1990 : glaciers2020;
+  if (searchingImages) return;
+  searchingImages = true;
+
+  let resultsTab = null;
 
   try {
-    // Identify the clicked glacier on the visible side.
+    const dividerX = mapElement.clientWidth * swipe.position / 100;
+    const is1990 = event.detail.x < dividerX;
+    const year = is1990 ? 1990 : 2020;
+    const layer = is1990 ? glaciers1990 : glaciers2020;
+
     const response = await mapElement.hitTest(event.detail, {
       include: layer
     });
@@ -208,12 +283,14 @@ mapElement.addEventListener("arcgisViewClick", async event => {
       result.graphic.layer === layer
     );
 
-    // Clicking outside a glacier does nothing.
     if (!hit) return;
 
     const attributes = hit.graphic.attributes;
     const latitude = attributes.Latitude;
     const longitude = attributes.Longitude;
+
+    eeLink.hidden = false;
+    eeLink.removeAttribute("href");
 
     if (
       !Number.isFinite(latitude) ||
@@ -221,36 +298,67 @@ mapElement.addEventListener("arcgisViewClick", async event => {
       Math.abs(latitude) > 90 ||
       Math.abs(longitude) > 180
     ) {
-      infoBox.textContent = "This glacier has no valid coordinates.";
+      throw new Error("This glacier has no valid coordinates.");
+    }
+
+    const loadingMessage =
+      `Searching August–September ${year}, cloud cover <10%…`;
+
+    eeLink.textContent = loadingMessage;
+
+    // Open the tab before the catalog search finishes.
+    // The link on the map remains available if pop-ups are blocked.
+    resultsTab = window.open("about:blank", "_blank");
+
+    if (resultsTab) {
+      resultsTab.opener = null;
+      resultsTab.document.title = "Searching Landsat";
+      resultsTab.document.body.textContent = loadingMessage;
+    }
+
+    const sceneIds = await findLandsatScenes(
+      longitude, latitude, year
+    );
+
+    if (sceneIds.length === 0) {
+      resultsTab?.close();
+      eeLink.textContent =
+        `No matching images: August–September ${year}, cloud <10%.`;
       return;
     }
 
-    // Select an appropriate Landsat sensor collection.
-    const dataset = is1990
-      ? "landsat_tm_c2_l2"   // Landsat 4–5 TM
-      : "landsat_ot_c2_l2";  // Landsat 8–9 OLI/TIRS
-
     const url = new URL("https://earthexplorer.usgs.gov/criteria");
-    url.searchParams.set("node", "EE");
-    url.searchParams.set("dataset_name", dataset);
 
-    // EarthExplorer expects latitude first, then longitude.
+    url.searchParams.set("node", "EE");
+    url.searchParams.set(
+      "dataset_name",
+      is1990 ? "landsat_tm_c2_l2" : "landsat_ot_c2_l2"
+    );
+    url.searchParams.set("field", "ENTITY_ID");
+    url.searchParams.set("ordered", sceneIds.join(","));
+
+    // EarthExplorer uses latitude first.
     url.searchParams.set(
       "aoiFilter",
       JSON.stringify([[latitude, longitude]])
     );
 
-    // Keep a link available for the last clicked glacier.
     eeLink.href = url.href;
     eeLink.textContent =
-      `EarthExplorer: ${attributes.GLIMS_ID ?? "selected glacier"}`;
-    eeLink.hidden = false;
+      `Open ${sceneIds.length} images: Aug–Sep ${year}, cloud <10%`;
 
-    window.open(url.href, "_blank", "noopener,noreferrer");
-
+    if (resultsTab && !resultsTab.closed) {
+      resultsTab.location.replace(url.href);
+    }
   } catch (error) {
+    resultsTab?.close();
     console.error(error);
-    infoBox.textContent = "Could not open this glacier. Try again.";
+
+    eeLink.hidden = false;
+    eeLink.removeAttribute("href");
+    eeLink.textContent = "Image search failed. Please try again.";
+  } finally {
+    searchingImages = false;
   }
 });
   </script>
