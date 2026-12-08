@@ -1,4 +1,4 @@
-# Glaciers Through Time — Afghanistan, 1990–2020
+# Glaciers Through Time - Afghanistan, 1990–2020
 
 An interactive web GIS app for comparing Afghanistan’s glacier outlines
 from 1990 and 2020 and finding Landsat imagery for further investigation.
