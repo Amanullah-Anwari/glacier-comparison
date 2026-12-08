@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glaciers Through Time — Afghanistan</title>
+
+  <script type="module" src="https://js.arcgis.com/5.2/"></script>
+
+  <style>
+    html, body, arcgis-map {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+    }
+
+    arcgis-map {
+      display: block;
+    }
+
+    .year-label {
+      padding: 10px 14px;
+      background: white;
+      color: #172b3a;
+      font: bold 16px Arial, sans-serif;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Load your saved ArcGIS Online web map. -->
+  <arcgis-map item-id="c8a4410fd93045c89e04293cff62e235">
+    <div slot="top-left" class="year-label">1990 glacier outlines</div>
+    <div slot="top-right" class="year-label">2020 glacier outlines</div>
+
+    <arcgis-zoom slot="bottom-right"></arcgis-zoom>
+    <arcgis-swipe position="50"></arcgis-swipe>
+    <div
+  id="glacier-info"
+  slot="bottom-left"
+  style="
+    background: white;
+    color: #172b3a;
+    padding: 14px;
+    border-radius: 6px;
+    font: 14px/1.6 Arial, sans-serif;
+    white-space: pre-line;
+    max-width: 280px;
+  "
+>Move your mouse over a glacier.</div>
+<a
+  id="ee-link"
+  slot="bottom-right"
+  class="year-label"
+  target="_blank"
+  rel="noopener noreferrer"
+  hidden
+>
+  Open selected glacier in EarthExplorer
+</a>
+  </arcgis-map>
+
+  <script type="module">
+    await customElements.whenDefined("arcgis-map");
+    await customElements.whenDefined("arcgis-swipe");
+
+    const mapElement = document.querySelector("arcgis-map");
+    const swipe = document.querySelector("arcgis-swipe");
+
+    // Wait for the map and its grouped layers to load.
+    await mapElement.viewOnReady();
+    await mapElement.map.loadAll();
+    await swipe.componentOnReady();
+
+    // These are the layer IDs inside your saved web map.
+    const glaciers1990 = mapElement.map.allLayers.find(
+      layer => layer.id === "1a253bece24-layer-4"
+    );
+
+    const glaciers2020 = mapElement.map.allLayers.find(
+      layer => layer.id === "1a253bece23-layer-3"
+    );
+
+    if (!glaciers1990 || !glaciers2020) {
+      throw new Error("One of the glacier layers could not be found.");
+    }
+
+    glaciers1990.visible = true;
+    glaciers2020.visible = true;
+
+    let configured = false;
+
+    function configureSwipe() {
+      if (swipe.state !== "ready" || configured) return;
+
+      configured = true;
+      swipe.startLayers.add(glaciers1990); // Left side
+      swipe.endLayers.add(glaciers2020);   // Right side
+    }
+
+    swipe.addEventListener("arcgisPropertyChange", configureSwipe);
+    configureSwipe();
+    // Make the glacier attributes available for hover information.
+glaciers1990.outFields = ["*"];
+glaciers2020.outFields = ["*"];
+
+const [view1990, view2020] = await Promise.all([
+  mapElement.whenLayerView(glaciers1990),
+  mapElement.whenLayerView(glaciers2020)
+]);
+
+const infoBox = document.getElementById("glacier-info");
+
+// Use yellow so the highlight stands out against the blue outlines.
+mapElement.highlights.forEach(option => {
+  if (option.name === "default") {
+    option.color = "#ffca28";
+  }
+});
+
+let highlight;
+let hoverRequest = 0;
+
+function clearHover() {
+  hoverRequest++;
+  highlight?.remove();
+  highlight = null;
+  infoBox.textContent = "Move your mouse over a glacier.";
+}
+
+// Listen for mouse movement over the map.
+mapElement.addEventListener("arcgisViewPointerMove", async event => {
+  const request = ++hoverRequest;
+
+  // Search only the year visible on this side of the divider.
+  const dividerX = mapElement.clientWidth * swipe.position / 100;
+  const is1990 = event.detail.x < dividerX;
+
+  const layer = is1990 ? glaciers1990 : glaciers2020;
+  const layerView = is1990 ? view1990 : view2020;
+
+  try {
+    const response = await mapElement.hitTest(event.detail, {
+      include: layer
+    });
+
+    // Ignore an older result if the mouse has already moved.
+    if (request !== hoverRequest) return;
+
+    const hit = response.results.find(result =>
+      result.type === "graphic" &&
+      result.graphic.layer === layer
+    );
+
+    if (!hit) {
+      clearHover();
+      return;
+    }
+
+    const glacier = hit.graphic;
+    const attributes = glacier.attributes;
+
+    highlight?.remove();
+    highlight = layerView.highlight(glacier);
+
+    const area = attributes.Area_SqKm;
+    const areaText = Number.isFinite(area)
+      ? `${area.toFixed(3)} km²`
+      : "Not available";
+
+    infoBox.textContent =
+      `Year: ${is1990 ? 1990 : 2020}\n` +
+      `Glacier ID: ${attributes.GLIMS_ID ?? "Not available"}\n` +
+      `Area: ${areaText}`;
+
+  } catch (error) {
+    if (request !== hoverRequest) return;
+    clearHover();
+    infoBox.textContent = "Could not read this glacier. Try again.";
+    console.error(error);
+  }
+});
+
+// Clear the selection when leaving the map or moving the divider.
+mapElement.addEventListener("arcgisViewPointerLeave", clearHover);
+mapElement.addEventListener("arcgisViewDrag", clearHover);
+swipe.addEventListener("arcgisSwipeInput", clearHover);
+const eeLink = document.getElementById("ee-link");
+
+// Use our EarthExplorer action when a glacier is clicked.
+glaciers1990.popupEnabled = false;
+glaciers2020.popupEnabled = false;
+
+mapElement.addEventListener("arcgisViewClick", async event => {
+  const dividerX = mapElement.clientWidth * swipe.position / 100;
+  const is1990 = event.detail.x < dividerX;
+  const layer = is1990 ? glaciers1990 : glaciers2020;
+
+  try {
+    // Identify the clicked glacier on the visible side.
+    const response = await mapElement.hitTest(event.detail, {
+      include: layer
+    });
+
+    const hit = response.results.find(result =>
+      result.type === "graphic" &&
+      result.graphic.layer === layer
+    );
+
+    // Clicking outside a glacier does nothing.
+    if (!hit) return;
+
+    const attributes = hit.graphic.attributes;
+    const latitude = attributes.Latitude;
+    const longitude = attributes.Longitude;
+
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180
+    ) {
+      infoBox.textContent = "This glacier has no valid coordinates.";
+      return;
+    }
+
+    // Select an appropriate Landsat sensor collection.
+    const dataset = is1990
+      ? "landsat_tm_c2_l2"   // Landsat 4–5 TM
+      : "landsat_ot_c2_l2";  // Landsat 8–9 OLI/TIRS
+
+    const url = new URL("https://earthexplorer.usgs.gov/criteria");
+    url.searchParams.set("node", "EE");
+    url.searchParams.set("dataset_name", dataset);
+
+    // EarthExplorer expects latitude first, then longitude.
+    url.searchParams.set(
+      "aoiFilter",
+      JSON.stringify([[latitude, longitude]])
+    );
+
+    // Keep a link available for the last clicked glacier.
+    eeLink.href = url.href;
+    eeLink.textContent =
+      `EarthExplorer: ${attributes.GLIMS_ID ?? "selected glacier"}`;
+    eeLink.hidden = false;
+
+    window.open(url.href, "_blank", "noopener,noreferrer");
+
+  } catch (error) {
+    console.error(error);
+    infoBox.textContent = "Could not open this glacier. Try again.";
+  }
+});
+  </script>
+</body>
+</html>
